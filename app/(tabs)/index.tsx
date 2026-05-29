@@ -1,98 +1,136 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { StyleSheet, Text, View, TouchableOpacity, Image, ActivityIndicator, LogBox, ScrollView } from 'react-native';
+import * as tf from '@tensorflow/tfjs';
+import '@tensorflow/tfjs-react-native';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { Buffer } from 'buffer';
+import * as jpeg from 'jpeg-js';
 
-export default function HomeScreen() {
+// 1. Apagamos temporalmente el LogBox para evitar el bug de la pantalla blanca
+LogBox.ignoreAllLogs(true);
+
+// 2. Aseguramos el polyfill de Buffer a nivel global
+global.Buffer = global.Buffer || Buffer;
+
+// 🗑️ ELIMINAMOS TODOS LOS REQUIRE LOCALES. Ya no son necesarios gracias al servidor web.
+
+export default function App() {
+  // === CORRECCIÓN TYPESCRIPT ===
+  const [isTfReady, setIsTfReady] = useState<boolean>(false);
+  const [model, setModel] = useState<tf.LayersModel | null>(null);
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [sysError, setSysError] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function setupTF() {
+      try {
+        console.log("Iniciando TensorFlow...");
+        await tf.ready();
+        setIsTfReady(true);
+        console.log("TensorFlow listo. Cargando modelo...");
+        
+        // 🚀 LA GRAN MODIFICACIÓN: Descargamos el modelo en tiempo real desde tu PC
+        const loadedModel = await tf.loadLayersModel('http://172.40.15.142:8080/model.json');
+        
+        setModel(loadedModel);
+        console.log("Cerebro Generador cargado con éxito por Wi-Fi");
+      } catch (e: any) { 
+        console.error("Error capturado:", e);
+        setSysError(e.message || JSON.stringify(e));
+      }
+    }
+    setupTF();
+  }, []);
+
+  const generateArt = async () => {
+    if (!model) return;
+    setIsGenerating(true);
+    setSysError(null);
+
+    setTimeout(() => {
+      try {
+        const base64Image = tf.tidy(() => {
+          const noise = tf.randomNormal([1, 100]);
+          
+          // Hacemos un cast 'as tf.Tensor' porque predict puede devolver un array
+          // y TypeScript necesita saber que es un solo Tensor para usar .squeeze()
+          const prediction = model.predict(noise) as tf.Tensor; 
+          const squeezed = prediction.squeeze(); 
+          const normalized = squeezed.add(1).div(2); 
+          const rgbPixels = normalized.mul(255).clipByValue(0, 255).cast('int32'); 
+          
+          const pixelData = rgbPixels.dataSync(); 
+          
+          const width = 64;
+          const height = 64;
+          const frameData = Buffer.alloc(width * height * 4);
+          
+          for (let i = 0; i < width * height; i++) {
+            frameData[i * 4 + 0] = pixelData[i * 3 + 0]; 
+            frameData[i * 4 + 1] = pixelData[i * 3 + 1]; 
+            frameData[i * 4 + 2] = pixelData[i * 3 + 2]; 
+            frameData[i * 4 + 3] = 255;                  
+          }
+          
+          const rawImageData = { data: frameData, width: width, height: height };
+          const jpegImageData = jpeg.encode(rawImageData, 100);
+          
+          return `data:image/jpeg;base64,${jpegImageData.data.toString('base64')}`;
+        });
+
+        setImageUri(base64Image);
+      } catch (e: any) { 
+        setSysError(e.message || "Error al generar la imagen");
+      } finally {
+        setIsGenerating(false);
+      }
+    }, 50);
+  };
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <View style={styles.container}>
+      <Text style={styles.title}>🎨 ArtGen AI</Text>
+      
+      {/* Panel de Depuración de Errores */}
+      {sysError && (
+        <ScrollView style={styles.errorBox}>
+          <Text style={styles.errorText}>🚨 ERROR REAL: {sysError}</Text>
+        </ScrollView>
+      )}
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+      <View style={styles.canvasContainer}>
+        {!isTfReady || !model ? (
+           <ActivityIndicator size="large" color="#00ffcc" />
+        ) : imageUri ? (
+          <Image source={{ uri: imageUri }} style={styles.artwork} />
+        ) : (
+          <Text style={styles.placeholderText}>El lienzo está vacío.</Text>
+        )}
+      </View>
+
+      <TouchableOpacity 
+        style={[styles.button, (!isTfReady || !model || isGenerating) && styles.buttonDisabled]} 
+        onPress={generateArt}
+        disabled={!isTfReady || !model || isGenerating}
+      >
+        <Text style={styles.buttonText}>
+          {isGenerating ? "Creando..." : "🎨 Generar Nueva Obra"}
+        </Text>
+      </TouchableOpacity>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-  },
+  container: { flex: 1, backgroundColor: '#121212', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  title: { fontSize: 32, fontWeight: 'bold', color: '#ffffff', marginBottom: 20 },
+  errorBox: { width: '100%', maxHeight: 100, backgroundColor: '#ff4444', padding: 10, borderRadius: 10, marginBottom: 20 },
+  errorText: { color: 'white', fontWeight: 'bold' },
+  canvasContainer: { width: 280, height: 280, backgroundColor: '#1e1e1e', borderRadius: 20, justifyContent: 'center', alignItems: 'center', marginBottom: 40, elevation: 10 },
+  artwork: { width: '100%', height: '100%', borderRadius: 20, resizeMode: 'stretch' },
+  placeholderText: { color: '#555555', fontStyle: 'italic' },
+  button: { backgroundColor: '#00ffcc', paddingVertical: 15, paddingHorizontal: 30, borderRadius: 30, elevation: 3 },
+  buttonDisabled: { backgroundColor: '#334444' },
+  buttonText: { color: '#121212', fontSize: 18, fontWeight: 'bold' },
 });
