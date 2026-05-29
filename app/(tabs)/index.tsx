@@ -31,7 +31,7 @@ export default function App() {
         console.log("TensorFlow listo. Cargando modelo...");
         
         // 🚀 LA GRAN MODIFICACIÓN: Descargamos el modelo en tiempo real desde tu PC
-        const loadedModel = await tf.loadLayersModel('https://jheremy371-prog.github.io/Generador-de-rostros/');
+        const loadedModel = await tf.loadLayersModel('https://jheremy371-prog.github.io/Generador-de-rostros/assets/model/model.json');
         
         setModel(loadedModel);
         console.log("Cerebro Generador cargado con éxito por Wi-Fi");
